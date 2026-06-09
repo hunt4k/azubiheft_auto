@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os, sys, requests
+import os, sys, requests, json
 from datetime import datetime, timedelta
 from azubiheftApi import azubiheftApi
 
@@ -8,11 +8,8 @@ DATABASE_ID  = os.environ["NOTION_DATABASE_ID"]
 AZUBI_USER   = os.environ["AZUBIHEFT_USER"]
 AZUBI_PASS   = os.environ["AZUBIHEFT_PASS"]
 
-# --- Selbst anpassen ---
-DAUER = "8:00"   # Dauer pro Schultag
-ART   = 2        # Eintragsart in Azubiheft (Hinweis: für Berufsschule, am Test prüfen)
-# ------------------------
-
+DAUER = "8:00"
+ART   = 2
 TAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag"]
 
 NOTION_HEADERS = {
@@ -21,64 +18,36 @@ NOTION_HEADERS = {
     "Content-Type": "application/json",
 }
 
-def offene_wochen():
-    # Holt alle Wochen, die zum Übertragen markiert, aber noch nicht erledigt sind
+def alle_zeilen():
+    # Holt ALLE Zeilen ohne Filter (zur Diagnose)
     url = f"https://api.notion.com/v1/databases/{DATABASE_ID}/query"
-    body = {"filter": {"and": [
-        {"property": "Übertragen", "checkbox": {"equals": True}},
-        {"property": "Erledigt",   "checkbox": {"equals": False}},
-    ]}}
-    r = requests.post(url, headers=NOTION_HEADERS, json=body)
+    r = requests.post(url, headers=NOTION_HEADERS, json={})
     r.raise_for_status()
     return r.json()["results"]
 
-def feld_text(props, name):
-    # Liest den Textinhalt einer Spalte aus (Title- oder Text-Spalte)
-    p = props.get(name, {})
-    if p.get("type") == "title":
-        teile = p.get("title", [])
-    else:
-        teile = p.get("rich_text", [])
-    return "".join(t.get("plain_text", "") for t in teile).strip()
-
-def erledigt_markieren(page_id):
-    # Setzt das Häkchen "Erledigt", damit die Woche nicht doppelt eingetragen wird
-    url = f"https://api.notion.com/v1/pages/{page_id}"
-    body = {"properties": {"Erledigt": {"checkbox": True}}}
-    requests.patch(url, headers=NOTION_HEADERS, json=body).raise_for_status()
-
 def main():
-    wochen = offene_wochen()
-    if not wochen:
-        print("Keine markierten Wochen zum Übertragen gefunden.")
-        return
+    zeilen = alle_zeilen()
+    print(f"=== DIAGNOSE: {len(zeilen)} Zeilen in der Datenbank gefunden ===")
 
-    session = azubiheftApi.Session()
-    session.login(AZUBI_USER, AZUBI_PASS)
-    if not session.isLoggedIn():
-        print("Azubiheft-Login fehlgeschlagen", file=sys.stderr)
-        sys.exit(1)
+    if zeilen:
+        # Spaltennamen der ersten Zeile ausgeben
+        spalten = list(zeilen[0]["properties"].keys())
+        print("Vorhandene Spaltennamen:")
+        for s in spalten:
+            print(f"   '{s}'")
+        print("---")
 
-    for woche in wochen:
-        props = woche["properties"]
-        start_str = props["Startdatum"]["date"]["start"]   # z. B. "2026-05-17"
-        start = datetime.strptime(start_str, "%Y-%m-%d")
-        # Auf den Montag dieser Woche normalisieren (zur Sicherheit)
-        montag = start - timedelta(days=start.weekday())
-
-        for i, tag in enumerate(TAGE):
-            text = feld_text(props, tag)
-            if not text or text.upper() == "FEIERTAG":
-                print(f"Übersprungen {tag} ({montag + timedelta(days=i):%Y-%m-%d}): leer/Feiertag")
-                continue
-            datum = montag + timedelta(days=i)
-            session.writeReport(datum, text, DAUER, ART)
-            print(f"Eingetragen: {datum:%Y-%m-%d} ({tag}) – {text[:40]}")
-
-        erledigt_markieren(woche["id"])
-
-    session.logout()
-    print("Fertig.")
+    # Pro Zeile: Werte der Checkbox-Spalten zeigen
+    for z in zeilen:
+        props = z["properties"]
+        name = ""
+        for v in props.values():
+            if v.get("type") == "title":
+                name = "".join(t.get("plain_text","") for t in v.get("title", []))
+                break
+        uebertragen = props.get("Übertragen", {}).get("checkbox", "SPALTE FEHLT")
+        erledigt    = props.get("Erledigt", {}).get("checkbox", "SPALTE FEHLT")
+        print(f"Zeile '{name[:30]}': Übertragen={uebertragen}, Erledigt={erledigt}")
 
 if __name__ == "__main__":
     main()
