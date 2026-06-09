@@ -1,0 +1,22 @@
+name: Azubiheft Auto-Eintrag
+
+on:
+  schedule:
+    - cron: "0 15 * * 5"   # каждую пятницу в 15:00 UTC
+  workflow_dispatch:        # разрешает ручной запуск кнопкой
+
+jobs:
+  eintragen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install azubiheftApi requests
+      - run: python azubiheft_sync.py
+        env:
+          AZUBIHEFT_USER:     ${{ secrets.AZUBIHEFT_USER }}
+          AZUBIHEFT_PASS:     ${{ secrets.AZUBIHEFT_PASS }}
+          NOTION_TOKEN:       ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
